@@ -1,34 +1,630 @@
 name: Build APK
+# Is ek file se poora Android app khud ban jata hai. Koi aur file upload nahi karni.
 on:
   push:
     branches: [main, master]
   workflow_dispatch:
+permissions:
+  contents: write
+env:
+  # Apni website ka admin link yaha likho (https zaroori)
+  APP_URL: https://gauravys.site.je/admin/
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - name: Project folder dhundo
-        id: find
-        run: |
-          F=$(find . -name settings.gradle -not -path './.git/*' | head -n1)
-          if [ -z "$F" ]; then
-            echo "ERROR: settings.gradle nahi mili. Zip extract karke files upload karo. Repo me ye hai:"
-            ls -R | head -60
-            exit 1
-          fi
-          echo "dir=$(dirname "$F")" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
+      - name: Android project banao
+        run: |
+          set -e
+          mkdir -p _apk && cd _apk
+          mkdir -p app/src/main/java/com/yashgani/billing app/src/main/res/values app/src/main/res/layout app/src/main/res/mipmap-xxxhdpi
+          cat > settings.gradle << 'EOF_0'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = 'BillingV2'
+          include ':app'
+          EOF_0
+          cat > build.gradle << 'EOF_1'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          EOF_1
+          cat > gradle.properties << 'EOF_2'
+          org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          EOF_2
+          cat > app/build.gradle << 'EOF_3'
+          plugins { id 'com.android.application' }
+
+          android {
+              namespace 'com.yashgani.billing'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.yashgani.billing'
+                  minSdk 29
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+              signingConfigs {
+                  debug {
+                      storeFile file('debug.keystore')
+                      storePassword 'android'
+                      keyAlias 'androiddebugkey'
+                      keyPassword 'android'
+                  }
+              }
+              buildTypes {
+                  debug { signingConfig signingConfigs.debug }
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              lint { abortOnError false }
+          }
+
+          dependencies {
+              implementation 'androidx.appcompat:appcompat:1.6.1'
+          }
+          EOF_3
+          cat > app/src/main/AndroidManifest.xml << 'EOF_4'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.CAMERA" />
+              <uses-feature android:name="android.hardware.camera" android:required="false" />
+
+              <application
+                  android:allowBackup="false"
+                  android:icon="@mipmap/ic_launcher"
+                  android:label="@string/app_name"
+                  android:theme="@style/Theme.Billing"
+                  android:usesCleartextTraffic="false">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF_4
+          cat > app/src/main/res/values/themes.xml << 'EOF_5'
+          <resources>
+              <style name="Theme.Billing" parent="Theme.AppCompat.DayNight.NoActionBar">
+                  <item name="colorPrimary">#1D5FF0</item>
+                  <item name="colorPrimaryDark">#1D5FF0</item>
+                  <item name="android:statusBarColor">#1D5FF0</item>
+                  <item name="android:windowBackground">#04060C</item>
+              </style>
+          </resources>
+          EOF_5
+          cat > app/src/main/res/layout/activity_main.xml << 'EOF_6'
+          <?xml version="1.0" encoding="utf-8"?>
+          <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent">
+              <WebView
+                  android:id="@+id/web"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent" />
+              <ProgressBar
+                  android:id="@+id/bar"
+                  style="?android:attr/progressBarStyleHorizontal"
+                  android:layout_width="match_parent"
+                  android:layout_height="3dp"
+                  android:max="100"
+                  android:visibility="gone" />
+          </FrameLayout>
+          EOF_6
+          cat > app/src/main/java/com/yashgani/billing/MainActivity.java << 'EOF_7'
+          package com.yashgani.billing;
+
+          import android.Manifest;
+          import android.app.DownloadManager;
+          import android.content.ContentValues;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.graphics.Bitmap;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.os.Environment;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+          import android.view.View;
+          import android.webkit.CookieManager;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.JsPromptResult;
+          import android.webkit.JsResult;
+          import android.webkit.MimeTypeMap;
+          import android.webkit.PermissionRequest;
+          import android.webkit.URLUtil;
+          import android.webkit.ValueCallback;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.EditText;
+          import android.widget.ProgressBar;
+          import android.widget.Toast;
+
+          import androidx.activity.OnBackPressedCallback;
+          import androidx.activity.result.ActivityResultLauncher;
+          import androidx.activity.result.contract.ActivityResultContracts;
+          import androidx.appcompat.app.AlertDialog;
+          import androidx.appcompat.app.AppCompatActivity;
+          import androidx.core.content.ContextCompat;
+
+          import java.io.OutputStream;
+          import java.text.SimpleDateFormat;
+          import java.util.Date;
+          import java.util.Locale;
+
+          public class MainActivity extends AppCompatActivity {
+              private WebView web;
+              private ProgressBar bar;
+              private ValueCallback<Uri[]> fileCb;
+              private PermissionRequest pendingPerm;
+              private ActivityResultLauncher<Intent> fileLauncher;
+              private ActivityResultLauncher<String> camLauncher;
+              private String home;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  setContentView(R.layout.activity_main);
+                  home = getString(R.string.app_url);
+                  web = findViewById(R.id.web);
+                  bar = findViewById(R.id.bar);
+
+                  fileLauncher = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), r -> {
+                      if (fileCb != null) {
+                          fileCb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.getResultCode(), r.getData()));
+                          fileCb = null;
+                      }
+                  });
+                  camLauncher = registerForActivityResult(new ActivityResultContracts.RequestPermission(), ok -> {
+                      if (pendingPerm != null) {
+                          if (ok) pendingPerm.grant(pendingPerm.getResources()); else pendingPerm.deny();
+                          pendingPerm = null;
+                      }
+                  });
+
+                  WebSettings s = web.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setDatabaseEnabled(true);
+                  s.setAllowFileAccess(false);
+                  s.setMediaPlaybackRequiresUserGesture(false);
+                  CookieManager.getInstance().setAcceptCookie(true);
+                  web.addJavascriptInterface(new Bridge(), "Android");
+
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                          Uri u = request.getUrl();
+                          String sc = u.getScheme();
+                          if ("http".equals(sc) || "https".equals(sc)) {
+                              String h = Uri.parse(home).getHost();
+                              if (u.getHost() != null && u.getHost().equals(h)) return false;
+                          }
+                          try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception ignored) { }
+                          return true;
+                      }
+                      @Override
+                      public void onPageStarted(WebView v, String url, Bitmap f) { bar.setVisibility(View.VISIBLE); }
+                      @Override
+                      public void onPageFinished(WebView v, String url) { bar.setVisibility(View.GONE); }
+                  });
+
+                  web.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public void onProgressChanged(WebView v, int p) { bar.setProgress(p); }
+
+                      @Override
+                      public void onPermissionRequest(PermissionRequest request) {
+                          runOnUiThread(() -> {
+                              if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                  request.grant(request.getResources());
+                              } else {
+                                  pendingPerm = request;
+                                  camLauncher.launch(Manifest.permission.CAMERA);
+                              }
+                          });
+                      }
+
+                      @Override
+                      public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams params) {
+                          if (fileCb != null) fileCb.onReceiveValue(null);
+                          fileCb = cb;
+                          try { fileLauncher.launch(params.createIntent()); }
+                          catch (Exception e) { fileCb = null; return false; }
+                          return true;
+                      }
+
+                      @Override
+                      public boolean onJsAlert(WebView v, String url, String msg, JsResult r) {
+                          new AlertDialog.Builder(MainActivity.this).setMessage(msg)
+                                  .setPositiveButton("OK", (d, w) -> r.confirm())
+                                  .setOnCancelListener(d -> r.cancel()).show();
+                          return true;
+                      }
+
+                      @Override
+                      public boolean onJsConfirm(WebView v, String url, String msg, JsResult r) {
+                          new AlertDialog.Builder(MainActivity.this).setMessage(msg)
+                                  .setPositiveButton("OK", (d, w) -> r.confirm())
+                                  .setNegativeButton("Cancel", (d, w) -> r.cancel())
+                                  .setOnCancelListener(d -> r.cancel()).show();
+                          return true;
+                      }
+
+                      @Override
+                      public boolean onJsPrompt(WebView v, String url, String msg, String def, JsPromptResult r) {
+                          EditText in = new EditText(MainActivity.this);
+                          in.setText(def);
+                          new AlertDialog.Builder(MainActivity.this).setMessage(msg).setView(in)
+                                  .setPositiveButton("OK", (d, w) -> r.confirm(in.getText().toString()))
+                                  .setNegativeButton("Cancel", (d, w) -> r.cancel())
+                                  .setOnCancelListener(d -> r.cancel()).show();
+                          return true;
+                      }
+                  });
+
+                  web.setDownloadListener((url, ua, cd, mime, len) -> {
+                      String m = (mime == null) ? "" : mime;
+                      if (url.startsWith("blob:")) {
+                          String js = "(async()=>{try{const r=await fetch('" + url + "');const b=await r.blob();const f=new FileReader();"
+                                  + "f.onloadend=()=>Android.saveBlob(f.result.split(',')[1],b.type||'" + m + "');f.readAsDataURL(b)}"
+                                  + "catch(e){Android.toast('Download nahi hua')}})()";
+                          web.evaluateJavascript(js, null);
+                      } else if (url.startsWith("data:")) {
+                          try {
+                              int c = url.indexOf(',');
+                              String head = url.substring(5, c);
+                              String type = head.contains(";") ? head.substring(0, head.indexOf(';')) : head;
+                              new Bridge().saveBlob(url.substring(c + 1), type.isEmpty() ? m : type);
+                          } catch (Exception e) { toast("Download nahi hua"); }
+                      } else {
+                          try {
+                              DownloadManager.Request rq = new DownloadManager.Request(Uri.parse(url));
+                              rq.addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url));
+                              rq.setMimeType(m);
+                              rq.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                              rq.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, URLUtil.guessFileName(url, cd, m));
+                              ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(rq);
+                              toast("Download shuru hua");
+                          } catch (Exception e) { toast("Download nahi hua"); }
+                      }
+                  });
+
+                  getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+                      @Override
+                      public void handleOnBackPressed() {
+                          if (web.canGoBack()) web.goBack();
+                          else { setEnabled(false); getOnBackPressedDispatcher().onBackPressed(); }
+                      }
+                  });
+
+                  web.loadUrl(home);
+              }
+
+              @Override
+              protected void onPause() {
+                  super.onPause();
+                  CookieManager.getInstance().flush();
+              }
+
+              private void toast(String m) { runOnUiThread(() -> Toast.makeText(this, m, Toast.LENGTH_LONG).show()); }
+
+              private void save(byte[] data, String mime, String name) {
+                  try {
+                      ContentValues v = new ContentValues();
+                      v.put(MediaStore.Downloads.DISPLAY_NAME, name);
+                      v.put(MediaStore.Downloads.MIME_TYPE, mime);
+                      v.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                      final Uri u = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                      try (OutputStream o = getContentResolver().openOutputStream(u)) { o.write(data); }
+                      runOnUiThread(() -> {
+                          Toast.makeText(this, "Downloads me save hua: " + name, Toast.LENGTH_LONG).show();
+                          try {
+                              Intent i = new Intent(Intent.ACTION_VIEW);
+                              i.setDataAndType(u, mime);
+                              i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                              startActivity(i);
+                          } catch (Exception ignored) { }
+                      });
+                  } catch (Exception e) { toast("File save nahi hui"); }
+              }
+
+              private class Bridge {
+                  @JavascriptInterface
+                  public void saveBlob(String b64, String mime) {
+                      if (mime == null || mime.isEmpty()) mime = "application/octet-stream";
+                      String ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime);
+                      if (ext == null) ext = mime.contains("pdf") ? "pdf" : "bin";
+                      String pre = "pdf".equals(ext) ? "Invoice-" : "Download-";
+                      String name = pre + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + "." + ext;
+                      save(Base64.decode(b64, Base64.DEFAULT), mime, name);
+                  }
+                  @JavascriptInterface
+                  public void toast(String m) { MainActivity.this.toast(m); }
+              }
+          }
+          EOF_7
+          cat > app/src/main/res/values/strings.xml << EOF_S
+          <resources>
+              <string name="app_name">Billing V2</string>
+              <string name="app_url" translatable="false">${APP_URL}</string>
+          </resources>
+          EOF_S
+          cat > ks.b64 << 'EOF_K'
+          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
+          EOF_K
+          base64 -d ks.b64 > app/debug.keystore && rm ks.b64
+          cat > ic.b64 << 'EOF_I'
+          iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAAWfmNhQlgAABZ+anVtYgAAAB5qdW1k
+          YzJwYQARABCAAACqADibcQNjMnBhAAAAFlhqdW1iAAAAR2p1bWRjMm1hABEAEIAAAKoAOJtxA3Vy
+          bjpjMnBhOmUwMjJhZWYxLWU2Y2QtNGQ5Zi04ZWM0LTZmZTFlMTE4YmNmOQAAAAOTanVtYgAAAClq
+          dW1kYzJhcwARABCAAACqADibcQNjMnBhLmFzc2VydGlvbnMAAAAAuGp1bWIAAABEanVtZGNib3IA
+          EQAQgAAAqgA4m3ETYzJwYS5pbmdyZWRpZW50LnYzAAAAABhjMnNoVaHgSgRsTGBwy6W9IbUBogAA
+          AGxjYm9yo2lkYzpmb3JtYXRpaW1hZ2UvcG5namluc3RhbmNlSUR4LHhtcDppaWQ6MTQ1Nzg1ODkt
+          YzNkOC00MWZmLWFiMWYtYzJiOTY2YmU4MWI0bHJlbGF0aW9uc2hpcGhwYXJlbnRPZgAAAeJqdW1i
+          AAAAQWp1bWRjYm9yABEAEIAAAKoAOJtxE2MycGEuYWN0aW9ucy52MgAAAAAYYzJzaPCArxNaaoDV
+          ZX/H7M6f/twAAAGZY2JvcqJnYWN0aW9uc4KiZmFjdGlvbmtjMnBhLm9wZW5lZGpwYXJhbWV0ZXJz
+          oWtpbmdyZWRpZW50c4GiY3VybHgtc2VsZiNqdW1iZj1jMnBhLmFzc2VydGlvbnMvYzJwYS5pbmdy
+          ZWRpZW50LnYzZGhhc2hYIBreZ2aCELR+QMCbCSUwh9gnw0hmovOnvaE0PiGM/XAOpGZhY3Rpb254
+          HWNvbS5hbnRocm9waWMuY2xhdWRlLnByb3ZpZGVkanBhcmFtZXRlcnOheB9jb20uYW50aHJvcGlj
+          Lm9yaWdpbi1jb25maWRlbmNlZ3Vua25vd25rZGVzY3JpcHRpb254ZkNsYXVkZSBwcm92aWRlZCB0
+          aGlzIGZpbGUgYXQgdGhlIHJlcXVlc3Qgb2YgYSB1c2VyIGFuZCBtYXkgaGF2ZSBjcmVhdGVkIG9y
+          IG1vZGlmaWVkIHRoZSBmaWxlIGNvbnRlbnRzLm1zb2Z0d2FyZUFnZW50oWRuYW1lZkNsYXVkZXJh
+          bGxBY3Rpb25zSW5jbHVkZWT1AAAAyGp1bWIAAABAanVtZGNib3IAEQAQgAAAqgA4m3ETYzJwYS5o
+          YXNoLmRhdGEAAAAAGGMyc2gWZ6UsJ1QX/cXQoG4AlGgfAAAAgGNib3KlY2FsZ2ZzaGEyNTZjcGFk
+          TQAAAAAAAAAAAAAAAABkaGFzaFggRJLcpSvlOkXSJ5yCYD0UzAIvgso81Is94wKRwNca4GVkbmFt
+          ZW5qdW1iZiBtYW5pZmVzdGpleGNsdXNpb25zgaJlc3RhcnQYIWZsZW5ndGgZFooAAAI+anVtYgAA
+          ACdqdW1kYzJjbAARABCAAACqADibcQNjMnBhLmNsYWltLnYyAAAAAg9jYm9ypWNhbGdmc2hhMjU2
+          aXNpZ25hdHVyZXhNc2VsZiNqdW1iZj0vYzJwYS91cm46YzJwYTplMDIyYWVmMS1lNmNkLTRkOWYt
+          OGVjNC02ZmUxZTExOGJjZjkvYzJwYS5zaWduYXR1cmVqaW5zdGFuY2VJRHgseG1wOmlpZDplODk0
+          ZDliOS0yMzhkLTQ2Y2QtYTVhOC1mMzViZWE3MzU2ZGJyY3JlYXRlZF9hc3NlcnRpb25zg6JjdXJs
+          eC1zZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmluZ3JlZGllbnQudjNkaGFzaFggGt5n
+          ZoIQtH5AwJsJJTCH2CfDSGai86e9oTQ+IYz9cA6iY3VybHgqc2VsZiNqdW1iZj1jMnBhLmFzc2Vy
+          dGlvbnMvYzJwYS5hY3Rpb25zLnYyZGhhc2hYIB3PH+dU3D9KeMjbh7PmWsJOl4XuZ/rsAAaKqwii
+          XH3aomN1cmx4KXNlbGYjanVtYmY9YzJwYS5hc3NlcnRpb25zL2MycGEuaGFzaC5kYXRhZGhhc2hY
+          IHPp2OXBjlwcDN8KOK77Rqk428tPMn1BeajVCHpNKbtqdGNsYWltX2dlbmVyYXRvcl9pbmZvo2Ru
+          YW1lb0FudGhyb3BpYyBGaWxlc2d2ZXJzaW9uZTEuMC4wa3NwZWNWZXJzaW9uZTIuNC4wAAAQOGp1
+          bWIAAAAoanVtZGMyY3MAEQAQgAAAqgA4m3EDYzJwYS5zaWduYXR1cmUAAAAQCGNib3LShFkCEqIB
+          JhghWQIKMIICBjCCAY2gAwIBAgIUQOWgCu7COdC+uIP6BkIFPWdVEwAwCgYIKoZIzj0EAwMwSTEX
+          MBUGA1UEChMOQW50aHJvcGljLCBQQkMxLjAsBgNVBAMTJUFudGhyb3BpYyBDb250ZW50IENyZWRl
+          bnRpYWxzIFJvb3QgQ0EwHhcNMjYwODA3MTg0MzU2WhcNMjgwODA2MTk0MzU2WjBEMRcwFQYDVQQK
+          Ew5BbnRocm9waWMsIFBCQzEpMCcGA1UEAxMgQW50aHJvcGljIENsYXVkZSBDb250ZW50IFNpZ25p
+          bmcwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASYegpry1AYBRTVNL1CpTlbROnY3dey+UrsF9C3
+          phYrATN3ZHf93Mo8RQN0KOUuOn19P4oWNFWe5n2/She9N7eTo1gwVjAOBgNVHQ8BAf8EBAMCB4Aw
+          FQYDVR0lBA4wDAYKKwYBBAGD6F4CATAMBgNVHRMBAf8EAjAAMB8GA1UdIwQYMBaAFM5R4gSBTmRb
+          I/jjxM+aPpzB11zCMAoGCCqGSM49BAMDA2cAMGQCMDFzHRSeAXrSy1WOzkbhPZ6Km2wGTmZ/2gK1
+          8k8BQGXyqz88Rdrz6CTX9flAnYNVxgIwcF9c3fVhqmJKpi+UhasNUMko69cyX6STPfta3Q8EjyzD
+          jzoyrol46FP6VFHhvUcJoWNwYWRZDZ4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+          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
+          EOF_I
+          base64 -d ic.b64 > app/src/main/res/mipmap-xxxhdpi/ic_launcher.png && rm ic.b64
+          find . -type f | sort
+      - name: Android licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Build debug APK
-        working-directory: ${{ steps.find.outputs.dir }}
+      - name: APK banao
+        working-directory: _apk
         run: gradle assembleDebug --no-daemon --stacktrace
-      - uses: actions/upload-artifact@v4
+      - name: APK download ke liye rakho
+        uses: actions/upload-artifact@v4
         with:
           name: Billing-V2-APK
-          path: '**/app-debug.apk'
+          path: _apk/app/build/outputs/apk/debug/app-debug.apk
+      - name: Releases me daalo (logon ke liye download link)
+        continue-on-error: true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.${{ github.run_number }}
+          name: Billing V2 APK v1.${{ github.run_number }}
+          files: _apk/app/build/outputs/apk/debug/app-debug.apk
+g/app-debug.apk
